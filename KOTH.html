@@ -1,0 +1,95 @@
+<script>
+// CONFIG
+const WEBHOOK_URL = "https://discord.com/api/webhooks/1410152373111881758/oUf8WtVZTdpI4LO-e7ZCAPpNyTs3kl9d-mPTAVjq57iSYaRzxvoL8Eu_ZspS9zyagIOY";
+const CHANNEL_ID = "1410148357699141674";
+const BOT_TOKEN = ""; // Never hardcode in production
+const POLL_INTERVAL = 10000; // 10 seconds
+
+// DATA STORAGE (in-memory)
+let queue = [];
+let matches = {};
+let playerData = {}; // { user_id: { elo: 1000, wins: 0, losses: 0 } }
+
+// --- FUNCTIONS ---
+
+// Send a message via webhook
+async function sendWebhookMessage(content) {
+    await fetch(WEBHOOK_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content })
+    });
+}
+
+// Get recent messages from a channel
+async function getRecentMessages() {
+    const res = await fetch(`https://discord.com/api/v10/channels/${CHANNEL_ID}/messages?limit=10`, {
+        headers: { "Authorization": `Bot ${BOT_TOKEN}` }
+    });
+    return await res.json();
+}
+
+// Update player data
+function updatePlayerData(userId, newElo, winIncrement, lossIncrement) {
+    if (!playerData[userId]) {
+        playerData[userId] = { elo: 1000, wins: 0, losses: 0 };
+    }
+    playerData[userId].elo = newElo;
+    playerData[userId].wins += winIncrement;
+    playerData[userId].losses += lossIncrement;
+}
+
+// Assign teams and bench (simple placeholder)
+function assignTeams(fivePlayers) {
+    const teams = [fivePlayers.slice(0,2), fivePlayers.slice(2,4)];
+    const bench = fivePlayers[4];
+    return [teams, bench];
+}
+
+// Create a match if enough players queued
+function createMatch() {
+    if (queue.length >= 5) {
+        const matchId = Date.now() + "-" + Math.floor(Math.random() * 100).toString().padStart(2,"0");
+        const [teams, bench] = assignTeams(queue.slice(0,5));
+        matches[matchId] = { teams, bench };
+        sendWebhookMessage(`Match ${matchId} created! Teams: ${JSON.stringify(teams)}, Bench: ${bench}`);
+        queue = queue.slice(5);
+    }
+}
+
+// Process a command from a message
+function processCommand(msg) {
+    const content = msg.content;
+    const authorId = msg.author.id;
+
+    if (content === "!queue") {
+        if (!queue.includes(authorId)) {
+            queue.push(authorId);
+            sendWebhookMessage(`${msg.author.username} joined the queue!`);
+        }
+        createMatch();
+    } else if (content === "!reportWin") {
+        updatePlayerData(authorId, (playerData[authorId]?.elo || 1000) + 10, 1, 0);
+    } else if (content === "!reportLoss") {
+        updatePlayerData(authorId, (playerData[authorId]?.elo || 1000) - 10, 0, 1);
+    } else if (content.startsWith("!reportPlayer")) {
+        sendWebhookMessage(`Player report by ${msg.author.username}: ${content}`);
+    }
+}
+
+// --- MAIN LOOP ---
+async function mainLoop() {
+    while(true) {
+        try {
+            const messages = await getRecentMessages();
+            messages.forEach(msg => processCommand(msg));
+        } catch (err) {
+            console.error("Error in main loop:", err);
+        }
+        await new Promise(r => setTimeout(r, POLL_INTERVAL));
+    }
+}
+
+// Start bot
+mainLoop();
+</script>
